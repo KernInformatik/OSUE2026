@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <complex.h>
 #include <err.h>
 #include <errno.h>
 #include <error.h>
@@ -32,6 +33,7 @@ void initSignal()
     // Signals
     struct sigaction act = {0};
     act.sa_flags = SA_SIGINFO;
+    act.sa_sigaction = &handler;
     if (sigaction(SIGSEGV, &act, NULL) == -1)
     {
         perror("sigaction");
@@ -59,27 +61,22 @@ void initSignal()
 }
 typedef struct arguments
 {
-    int goal_x;
-    int goal_y;
+    float goal_x;
+    float goal_y;
     float distance;
-    int min_x;
-    int max_x;
-    int min_y;
-    int max_y;
+    float min_x;
+    float max_x;
+    float min_y;
+    float max_y;
 } args;
 
-typedef struct coordinates
+int quadtrant(float x, float y, float mid_x, float mid_y)
 {
-    int *bottom_right;
-    int *bottom_left;
-    int *top_left;
-    int *top_right;
-
-} cords;
-
-int quadtrant(int x, int y)
-{
-    return (x > 0 && y < 0) ? 0 : ((x < 0 && y < 0) ? 1 : (x < 0 && y > 0) ? 2 : (x > 0 && y > 0) ? 3 : -1);
+    return (x >= mid_x && y <= mid_y)
+               ? 0
+               : ((x <= mid_x && y <= mid_y)
+                      ? 1
+                      : ((x <= mid_x && y >= mid_y) ? 2 : ((x >= mid_x && y >= mid_y) ? 3 : -1)));
 }
 
 static inline float stringToFloat(char *s)
@@ -102,7 +99,7 @@ static inline float stringToFloat(char *s)
     }
     return rv;
 }
-static inline void parseCordinates(char *s, int *x, int *y)
+static inline void parseCordinates(char *s, float *x, float *y)
 {
     if (s == NULL)
     {
@@ -114,20 +111,20 @@ static inline void parseCordinates(char *s, int *x, int *y)
     char *end_x, *end_y;
 
     errno = 0;
-    int x_local = strtol(s, &end_x, 10);
+    int x_local = strtof(s, &end_x);
     if (errno != 0 || end_x == s || *end_x != ',')
     {
-        error(EXIT_FAILURE, 0, "Error occured! strtol x\n");
+        error(EXIT_FAILURE, 0, "Error occured! strtof x\n");
     }
     *x = x_local;
 
-    int y_local = strtol(end_x + 1, &end_y, 10);
+    int y_local = strtof(end_x + 1, &end_y);
 
     if (errno != 0 || end_y == end_x || *end_y != '\0')
     {
         // perror("strtol");
         //  fprintf(stderr, "%s", strerror(errno));
-        error(EXIT_FAILURE, 0, "Error occured! strtol y\n");
+        error(EXIT_FAILURE, 0, "Error occured! strtof y\n");
     }
     *y = y_local;
 }
@@ -151,88 +148,26 @@ static inline void parseArgs(int argc, char **argv, args *arguments)
     arguments->max_y = (int)stringToFloat(argv[6]);
 
     // Debug
-    printf("#### BEGIN ####\nParsed args struct:\n%d\n%d\n%f\n%d\n%d\n%d\n%d\n#### END ####\n", arguments->goal_x,
-           arguments->goal_y, arguments->distance, arguments->min_x, arguments->max_x, arguments->min_y,
-           arguments->max_y);
-}
-/**
- * @brief parse the arguments into the local struct
- *
- * @param arguments
- * @param s
- * @return cords*
- * @deprecated DO NOT USE I REPEAT DO NOT USE UNLESS 64GB OF MEMORY EACH QUADRANT ALLOCATES 16GiB OF MEMORY DO NOT USE!
- */
-
-cords *allocateCords(args *arguments, char *s)
-{
-    cords *rv = NULL;
-    errno = 0;
-    rv = (cords *)malloc(sizeof(cords));
-
-    rv->bottom_left = malloc(((uint)arguments->min_x * (uint)arguments->min_y) * sizeof(int));
-    if (rv->bottom_left == NULL)
-    {
-        free(rv);
-        fprintf(stderr, "%s", strerror(errno));
-        exit(EXIT_FAILURE);
-    }
-
-    rv->bottom_right = malloc(((uint)arguments->max_x * (uint)arguments->min_y) * sizeof(int));
-    if (rv->bottom_right == NULL)
-    {
-        free(rv->bottom_right);
-        free(rv);
-        fprintf(stderr, "%s", strerror(errno));
-        exit(EXIT_FAILURE);
-    }
-
-    rv->top_left = malloc(((uint)arguments->min_x * (uint)arguments->max_y) * sizeof(int));
-    if (rv->top_left == NULL)
-    {
-        free(rv->bottom_right);
-        free(rv->bottom_left);
-        free(rv);
-        fprintf(stderr, "%s", strerror(errno));
-        exit(EXIT_FAILURE);
-    }
-
-    rv->top_right = malloc(((uint)arguments->max_x * (uint)arguments->max_y) * sizeof(int));
-    if (rv->top_right == NULL)
-    {
-        free(rv->top_left);
-        free(rv->bottom_right);
-        free(rv->bottom_left);
-        free(rv);
-        fprintf(stderr, "%s", strerror(errno));
-        exit(EXIT_FAILURE);
-    }
-
-    int x = 0, y = 0;
-
-    return rv;
+    // printf("#### BEGIN ####\nParsed args struct:\n%f\n%f\n%f\n%f\n%f\n%f\n%f\n#### END ####\n", arguments->goal_x,
+    //       arguments->goal_y, arguments->distance, arguments->min_x, arguments->max_x, arguments->min_y,
+    //      arguments->max_y);
 }
 
-void deallocateCords(cords *data)
+static inline int startChildren(float values[], int i, char *goal, char *distance, int to[4], int from[4],
+                                pid_t children[4])
 {
-    assert(data != NULL);
-    free(data->top_left);
-    free(data->bottom_right);
-    free(data->bottom_left);
-    free(data->bottom_right);
-    free(data);
-}
-
-static inline int startChildren()
-{
-    int pipe1[2], pipe2[2], wstatus;
+    int pipe1[2], pipe2[2];
     if ((pipe(pipe1) == -1) || (pipe(pipe2) == -1))
     {
-        perror("pipe\n");
+        //  perror("pipe\n");
         return -1;
     }
+    fflush(stdout);
+    pid_t child = fork();
 
-    pid_t w, child = fork();
+    to[i] = pipe1[1];
+    from[i] = pipe2[0];
+    children[i] = child;
 
     if (child == -1)
     {
@@ -240,7 +175,7 @@ static inline int startChildren()
     }
     if (child == 0) // what the child should do
     {
-        printf("Child PID is %jd\n", (long)getpid());
+        fprintf(stderr, "Child PID is %jd\n", (long)getpid());
         // redirect stdin and stdout
 
         // stdin
@@ -253,47 +188,64 @@ static inline int startChildren()
         dup2(pipe2[1], STDOUT_FILENO);
         close(pipe2[1]);
 
-        // execlp();
+        char s[4][128];
+        for (int k = 0; k < 4; ++k)
+        {
+            snprintf(s[k], sizeof(s[k]), "%d", (int)values[k]);
+        }
+
+        for (int k = 0; k < i; ++k)
+        {
+            close(to[k]);
+            close(from[k]);
+        }
+
+        execlp(program, program, goal, distance, s[0], s[1], s[2], s[3], (char *)NULL);
         exit(EXIT_FAILURE);
     }
     else // parent
     {
+        // close the shit I opened
         close(pipe1[0]);
-        // close(pipe1[1]);
-        // close(pipe2[0]);
         close(pipe2[1]);
-        do
-        {
-            w = waitpid(child, &wstatus, WUNTRACED | WCONTINUED);
-            if (w == -1)
-            {
-                perror("waitpid");
-                exit(EXIT_FAILURE);
-            }
+        // do
+        // {
+        //     w = waitpid(child, &wstatus, WUNTRACED | WCONTINUED);
+        //     if (w == -1)
+        //     {
+        //         perror("waitpid");
+        //         exit(EXIT_FAILURE);
+        //     }
 
-            if (WIFEXITED(wstatus))
-            {
-                printf("exited, status=%d\n", WEXITSTATUS(wstatus));
-            }
-            else if (WIFSIGNALED(wstatus))
-            {
-                printf("killed by signal %d\n", WTERMSIG(wstatus));
-            }
-            else if (WIFSTOPPED(wstatus))
-            {
-                printf("stopped by signal %d\n", WSTOPSIG(wstatus));
-            }
-            else if (WIFCONTINUED(wstatus))
-            {
-                printf("continued\n");
-            }
-        } while (!WIFEXITED(wstatus) && !WIFSIGNALED(wstatus));
+        //     if (WIFEXITED(wstatus))
+        //     {
+        //         printf("exited, status=%d\n", WEXITSTATUS(wstatus));
+        //     }
+        //     else if (WIFSIGNALED(wstatus))
+        //     {
+        //         printf("killed by signal %d\n", WTERMSIG(wstatus));
+        //     }
+        //     else if (WIFSTOPPED(wstatus))
+        //     {
+        //         printf("stopped by signal %d\n", WSTOPSIG(wstatus));
+        //     }
+        //     else if (WIFCONTINUED(wstatus))
+        //     {
+        //         printf("continued\n");
+        //     }
+        // } while (!WIFEXITED(wstatus) && !WIFSIGNALED(wstatus));
         return 0;
     }
 
     return 0;
 }
 
+double distanceToGoal(float x, float y, float goal_x, float goal_y)
+{
+    double dx = (double)x - goal_x;
+    double dy = (double)y - goal_y;
+    return sqrt(dx * dx + dy * dy);
+}
 void removeNewLineFromString(char *s)
 {
     assert(s != NULL);
@@ -301,18 +253,23 @@ void removeNewLineFromString(char *s)
     if (p == NULL)
     {
         fprintf(stderr, "Character not found in given string,%s", __func__);
+        return;
     }
     *p = '\0';
 }
 
 int main(int argc, char **argv)
 {
+    if (argc != 7)
+    {
+        fprintf(stderr, "invalid number of args");
+        exit(EXIT_FAILURE);
+    }
     program = argv[0];
-    printf("%d", (uint)(-10 * -10));
     args arguments = {0};
     parseArgs(argc, argv, &arguments);
     initSignal();
-    int mid_x, mid_y, min_x = 0, max_x = 0, min_y = 0, max_y = 0;
+    float mid_x, mid_y, min_x = 0, max_x = 0, min_y = 0, max_y = 0;
     min_x = arguments.min_x;
     max_x = arguments.max_x;
     min_y = arguments.min_y;
@@ -320,12 +277,12 @@ int main(int argc, char **argv)
     mid_x = (min_x + max_x) / 2;
     mid_y = (min_y + max_y) / 2;
 
-    printf("mid:%d\nmid:%d\n%d\n%d\n%d\n%d\n", mid_x, mid_y, quadtrant(1, -1), quadtrant(-2, -1), quadtrant(-2, 1),
-           quadtrant(2, 1));
+    // fprintf(stderr, "mid:%d\nmid:%d\n%d\n%d\n%d\n%d\n", mid_x, mid_y, quadtrant(1, -1), quadtrant(-2,
+    // -1),quadtrant(-2, 1), quadtrant(2, 1));
 
     char *line = NULL, *first_line = NULL;
-    int first_x = 0, first_y = 0;
-    int x = 0, y = 0;
+    float first_x = 0, first_y = 0;
+    float x = 0, y = 0;
     size_t size = 0;
     ssize_t nread;
     float values[4][4] = {
@@ -334,6 +291,11 @@ int main(int argc, char **argv)
         {min_x, mid_x, mid_y, max_y}, /* 2 top    left  */
         {mid_x, max_x, mid_y, max_y}  /* 3 top    right */
     };
+
+    int started = 0;
+    int to[4], form[4];
+    pid_t children[4];
+
     while ((nread = getline(&line, &size, stdin)) != -1)
     {
         removeNewLineFromString(line);
@@ -343,7 +305,7 @@ int main(int argc, char **argv)
             if (first_line != NULL)
             {
                 parseCordinates(first_line, &first_x, &first_y);
-                printf("Line: %s x:%d y:%d\n", first_line, first_x, first_y);
+                // fprintf(stderr, "Line: %s x:%f y:%f\n", first_line, first_x, first_y);
             }
         }
 
@@ -353,15 +315,55 @@ int main(int argc, char **argv)
         }
         parseCordinates(line, &x, &y);
 
-        for (int i = 0; i < 4; ++i)
+        if (!started)
         {
-            startChildren();
+            started = 1;
+            for (int i = 0; i < 4; ++i)
+            {
+                if (startChildren(values[i], i, argv[1], argv[2], to, form, children) == -1)
+                {
+                    fprintf(stderr, "Error occured in startChildren()!");
+                }
+            }
+            dprintf(to[quadtrant(first_x, first_y, mid_x, mid_y)], "%s\n", first_line);
         }
 
-        printf("Retrieved line of length %zd:\n", nread);
-        printf("%s\n", line);
-    }
+        dprintf(to[quadtrant(x, y, mid_x, mid_y)], "%s\n", line);
 
+        // printf("Retrieved line of length %zd:\n", nread);
+        // printf("%s\n", line);
+    }
+    char buff[1024];
+    if (started == 0 && first_line != NULL)
+    {
+        if (distanceToGoal(first_x, first_y, arguments.goal_x, arguments.goal_y) <= arguments.distance)
+        {
+            fprintf(stdout, "%.3f: %s\n", distanceToGoal(first_x, first_y, arguments.goal_x, arguments.goal_y),
+                    first_line);
+        }
+    }
+    else if (first_line == NULL)
+    {
+        exit(EXIT_SUCCESS);
+    }
+    int status;
+    if (started)
+    {
+        for (int i = 0; i < 4; ++i)
+        {
+            close(to[i]);
+            // close(form[i]);
+            while (read(form[i], buff, sizeof(form[i])) != 0)
+            {
+                write(STDOUT_FILENO, buff, sizeof(buff));
+            }
+            waitpid(children[i], &status, 0);
+            if (WEXITSTATUS(status) != 0 || !WIFEXITED(status))
+            {
+                exit(EXIT_FAILURE);
+            }
+        }
+    }
     free(line);
     free(first_line);
     exit(EXIT_SUCCESS);
