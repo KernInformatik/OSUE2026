@@ -1,5 +1,4 @@
 #include <assert.h>
-#include <complex.h>
 #include <err.h>
 #include <errno.h>
 #include <error.h>
@@ -183,7 +182,7 @@ static inline int startChildren(float values[], int i, char *goal, char *distanc
         dup2(pipe1[0], STDIN_FILENO);
         close(pipe1[0]);
 
-        // stdoutls
+        // stdout
         close(pipe2[0]);
         dup2(pipe2[1], STDOUT_FILENO);
         close(pipe2[1]);
@@ -208,32 +207,6 @@ static inline int startChildren(float values[], int i, char *goal, char *distanc
         // close the shit I opened
         close(pipe1[0]);
         close(pipe2[1]);
-        // do
-        // {
-        //     w = waitpid(child, &wstatus, WUNTRACED | WCONTINUED);
-        //     if (w == -1)
-        //     {
-        //         perror("waitpid");
-        //         exit(EXIT_FAILURE);
-        //     }
-
-        //     if (WIFEXITED(wstatus))
-        //     {
-        //         printf("exited, status=%d\n", WEXITSTATUS(wstatus));
-        //     }
-        //     else if (WIFSIGNALED(wstatus))
-        //     {
-        //         printf("killed by signal %d\n", WTERMSIG(wstatus));
-        //     }
-        //     else if (WIFSTOPPED(wstatus))
-        //     {
-        //         printf("stopped by signal %d\n", WSTOPSIG(wstatus));
-        //     }
-        //     else if (WIFCONTINUED(wstatus))
-        //     {
-        //         printf("continued\n");
-        //     }
-        // } while (!WIFEXITED(wstatus) && !WIFSIGNALED(wstatus));
         return 0;
     }
 
@@ -352,7 +325,6 @@ int main(int argc, char **argv)
         for (int i = 0; i < 4; ++i)
         {
             close(to[i]);
-            // close(form[i]);
             while (read(form[i], buff, sizeof(form[i])) != 0)
             {
                 write(STDOUT_FILENO, buff, sizeof(buff));
