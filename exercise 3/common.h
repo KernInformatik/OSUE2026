@@ -12,22 +12,18 @@
 #ifndef COMMON_H
 #define COMMON_H
 
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-
 #include <assert.h>
 #include <ctype.h>
+#include <err.h>
 #include <errno.h>
+#include <error.h>
 #include <fcntl.h>
 #include <getopt.h>
 #include <limits.h>
 #include <math.h>
 #include <regex.h>
 #include <semaphore.h>
-#include <semaphore.h> // for sem_t
 #include <signal.h>
-#include <signal.h> // for sig_atomic_t, siginfo_t
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -35,6 +31,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
