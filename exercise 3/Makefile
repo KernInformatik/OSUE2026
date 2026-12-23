@@ -1,21 +1,26 @@
 include config.mk
 
+.DEFAULT_GOAL := all
 .PHONY: options all clean doc
+
 options:
 	@echo "build options:"
 	@echo "CFLAGS = $(CFLAGS)"
 	@echo "CC     = $(CC)"
 
-all: $(MAIN)
+all: $(BINARIES)
 
-%.o:%.c
+client: $(CLIENT_OBJ)
+	$(CC) $(CFLAGS) -o $@ $^
+
+server: $(SERVER_OBJ)
+	$(CC) $(CFLAGS) -o $@ $^
+
+%.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
-
-$(MAIN): $(MAIN_OBJ)
-	$(CC) $(CFLAGS) -o $@ $(MAIN_OBJ)  -Wl,-rpath,'$$ORIGIN' -pthread -lrt
 
 doc:
 	doxygen Doxyfile
 
 clean:
-	rm -rf *.o $(MAIN) *.so
+	rm -f *.o $(BINARIES)

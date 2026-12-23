@@ -25,15 +25,31 @@
 var NAVTREE =
 [
   [ "Http but DIY", "index.html", [
+    [ "HTTP client", "md_assets_2ex.html", [
+      [ "1. Arguments", "md_assets_2ex.html#autotoc_md1", null ],
+      [ "2. Split the URL", "md_assets_2ex.html#autotoc_md2", null ],
+      [ "3. Connect and send", "md_assets_2ex.html#autotoc_md3", null ],
+      [ "4. Check the response", "md_assets_2ex.html#autotoc_md4", null ],
+      [ "5. Write the output", "md_assets_2ex.html#autotoc_md5", null ],
+      [ "6. Clean up", "md_assets_2ex.html#autotoc_md6", null ]
+    ] ],
+    [ "Classes", "annotated.html", [
+      [ "Class List", "annotated.html", "annotated_dup" ],
+      [ "Class Index", "classes.html", null ]
+    ] ],
     [ "Files", "files.html", [
-      [ "File List", "files.html", "files_dup" ]
+      [ "File List", "files.html", "files_dup" ],
+      [ "File Members", "globals.html", [
+        [ "All", "globals.html", null ],
+        [ "Functions", "globals_func.html", null ]
+      ] ]
     ] ]
   ] ]
 ];
 
 var NAVTREEINDEX =
 [
-"common_8h.html"
+"annotated.html"
 ];
 
 const SYNCONMSG = 'click to disable panel synchronization';
