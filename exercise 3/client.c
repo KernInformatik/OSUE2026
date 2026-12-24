@@ -9,13 +9,16 @@
  *
  */
 #include "common.h"
-#include <bits/getopt_core.h>
 #include <err.h>
+#include <errno.h>
 #include <limits.h>
 #include <linux/limits.h>
+#include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 void usage(void)
@@ -25,17 +28,15 @@ void usage(void)
 
 typedef struct arguments
 {
-
-    uint port;
     char *dir_ask;
     char *file;
-    char *url;
 } args;
 
 typedef struct url
 {
     char *url;
     uint port;
+    char *port_string;
     char *directory;
     char *file;
 } url;
@@ -49,7 +50,7 @@ uint stringToUint(char *s)
     if (s == NULL)
     {
         usage();
-        error_exit("Input was NULL");
+        return -1;
     }
     char *endptr;
     long rv = strtol(s, &endptr, 10);
@@ -57,7 +58,7 @@ uint stringToUint(char *s)
     if (errno != 0 || *endptr != '\0' || endptr == s || rv <= 0 || rv >= UINT_MAX || rv > 65535)
     {
         usage();
-        error_exit("Invalid input ");
+        return -1;
     }
 
     return (uint)rv;
@@ -155,7 +156,7 @@ int extractURL(char *s, url *data)
                     fprintf(stderr, "last path couldnt be found, correct url?\n");
                     return -1;
                 }
-                data->directory = "";
+                data->directory = "/";
                 data->file = "index.html";
                 return 0;
             }
@@ -192,9 +193,9 @@ int extractURL(char *s, url *data)
         else if (end == NULL)
         {
             data->url = tmp;
-            data->file = "";
-            data->directory = "";
-            fprintf(stderr, "\nFILE:%s\nDIR:%s\nPORT:%d\nURL:%s\n", data->file, data->directory, data->port, data->url);
+            data->file = NULL;
+            data->directory = "/";
+            fprintf(stderr, "\nDIR:%s\nPORT:%d\nURL:%s\n", data->directory, data->port, data->url);
             return 0;
         }
     }
@@ -246,8 +247,7 @@ void parseArguments(int argc, char **argv, args *arguments, url *data)
 {
     bool port_specified = false, file_specified = false, dir_specified = false;
     int option;
-    p_out = NULL;
-    data->port = 80;
+
     while ((option = getopt(argc, argv, ":p:o:d:")) != -1)
     {
         switch (option)
@@ -262,7 +262,12 @@ void parseArguments(int argc, char **argv, args *arguments, url *data)
             port_specified = true;
             if (optarg != NULL)
             {
-                data->port = stringToUint(optarg);
+                if ((data->port = stringToUint(optarg)) != 0)
+                {
+                    usage();
+                    error_exit("Error parsing the input!");
+                }
+                data->port_string = optarg;
             }
             break;
 
@@ -294,12 +299,18 @@ void parseArguments(int argc, char **argv, args *arguments, url *data)
 
             break;
         case '?':
+            usage();
+
             error_exit("Invalid input!");
             break;
         case ':':
+            usage();
+
             error_exit("Invalid input!");
             break;
         default:
+            usage();
+
             error_exit("Invalid input!");
             break;
         }
@@ -317,13 +328,27 @@ void parseArguments(int argc, char **argv, args *arguments, url *data)
 
     if (!port_specified)
     {
-        arguments->port = 80;
+        data->port_string = "80";
+        data->port = 80;
     }
 
     if (file_specified && dir_specified)
     {
         usage();
         error_exit("See usage");
+    }
+
+    if (file_specified)
+    {
+        fprintf(stderr, "p_out:%s\n", p_out);
+        file = fopen(p_out, "w");
+
+        if (file == NULL)
+        {
+
+            usage();
+            error_exit("Error opening data->file");
+        }
     }
 
     if (extractURL(argv[optind], data) != 0)
@@ -366,6 +391,117 @@ int main(int argc, char **argv)
     args arg = {0};
     url data = {0};
     parseArguments(argc, argv, &arg, &data);
+
+    int sockfd, s;
+    struct addrinfo hints;
+    struct addrinfo *result, *rp;
+
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = 0;
+    hints.ai_protocol = 0;
+
+    s = getaddrinfo(data.url, data.port_string, &hints, &result);
+    if (s != 0)
+    {
+        fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(s));
+        exit(EXIT_FAILURE);
+    }
+
+    for (rp = result; rp != NULL; rp = rp->ai_next)
+    {
+        sockfd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (sockfd == -1)
+            continue;
+
+        if (connect(sockfd, rp->ai_addr, rp->ai_addrlen) != -1)
+            break; /* Success */
+
+        close(sockfd);
+    }
+    freeaddrinfo(result);
+
+    if (rp == NULL)
+    { /* No address succeeded */
+        fprintf(stderr, "Could not connect\n %s", strerror(errno));
+        exit(EXIT_FAILURE);
+    }
+
+    FILE *sockfile = fdopen(sockfd, "r+");
+
+    if (sockfile == NULL)
+    {
+        fprintf(stderr, "Protocol error! fdopen sockfile");
+        exit(EXIT_FAILURE);
+    }
+    fprintf(stderr,
+            "\r\n #### URL DATA STRUCT BEGIN: #### \r\nFILE:%s\r\nDIR:%s\r\nPORT NUMBER:%u\r\nPORT "
+            "STRING:%s\r\nURL:%s\r\n #### URL DATA STRUCT END ####\r\n#### REQUEST HEADER BEGIN: #### \r\nGET "
+            "%s HTTP/1.1\r\nHost: %s\r\nConnection: "
+            "close\r\n#### REQUEST HEADER END#### \r\n",
+            data.file, data.directory, data.port, data.port_string, data.url, data.directory, data.url);
+    char buf[1028] = "";
+    int n = snprintf(buf, sizeof(buf), "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", data.directory,
+                     data.url);
+
+    if (n == -1 || n >= (int)sizeof buf)
+    {
+        fprintf(stderr, "Snprintf error!");
+        exit(EXIT_FAILURE);
+    }
+
+    if (fputs(buf, sockfile) == EOF)
+    {
+        fprintf(stderr, "Protocol error!");
+        exit(EXIT_FAILURE);
+    }
+
+    if (fflush(sockfile) == EOF)
+    {
+        fprintf(stderr, "Protocol error! fflush!");
+        exit(EXIT_FAILURE);
+    }
+
+    // Read response from server
+    char readBuf[1028] = "";
+
+    if (fgets(readBuf, sizeof(readBuf), sockfile) == NULL)
+    {
+        fprintf(stderr, "Protocol error! ffgets from sockfile!");
+        exit(2);
+    }
+
+    char *endptr;
+    errno = 0;
+
+    long statusCode = strtol(&readBuf[9], &endptr, 10);
+    if (strncmp(readBuf, "HTTP/1.1", 8) != 0 || errno != 0 || &readBuf[9] == endptr)
+    {
+        fprintf(stderr, "Protocol error!");
+        exit(2);
+    }
+
+    if ((statusCode) != 200)
+    {
+        fprintf(stderr, "Wrong Return Code!\nGot:%d\nWanted: 200\n%s", (int)statusCode, endptr);
+        exit(3);
+    }
+
+    char printBuf[1028] = "";
+    while (fgets(printBuf, sizeof printBuf, sockfile) != NULL)
+    {
+        if (file == NULL)
+        {
+            fputs(printBuf, stdout);
+        }
+        else
+        {
+            fputs(printBuf, file);
+        }
+    }
+    close(sockfd);
+    fclose(sockfile);
 
     exit(EXIT_SUCCESS);
 }
