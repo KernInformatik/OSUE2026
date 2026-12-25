@@ -14,20 +14,22 @@
 #include <errno.h>
 #include <limits.h>
 #include <linux/limits.h>
+#include <locale.h>
 #include <netdb.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
-
 #define BUF_SIZE 500
 volatile sig_atomic_t quit = 0;
 
-void handler(int signo, siginfo_t *info, void *context)
+void handler()
 {
     struct sigaction oldact;
 
@@ -201,7 +203,27 @@ void parseArguments(int argc, char **argv, arguments *args, data *server_data)
  */
 int parseRequest(char *line, char **path)
 {
-    return -1;
+    char *saveptr;
+    char *request = strtok_r(line, " \r\n", &saveptr);
+    char *directoryToLookFor = strtok_r(NULL, " \r\n", &saveptr);
+    char *HTTP = strtok_r(NULL, " \r\n", &saveptr);
+    char *extra = strtok_r(NULL, " \r\n", &saveptr);
+
+    if (request == NULL || directoryToLookFor == NULL || HTTP == NULL || extra != NULL)
+    {
+        return 400;
+    }
+    if (strcmp(HTTP, "HTTP/1.1") != 0)
+    {
+        return 400;
+    }
+
+    if (strcmp(request, "GET") != 0)
+    {
+        return 501;
+    }
+    *path = directoryToLookFor;
+    return 200;
 }
 
 int main(int argc, char **argv)
@@ -269,27 +291,17 @@ int main(int argc, char **argv)
     }
 
     /* Code to deal with incoming connection(serverfd)... */
-    char outstr[200];
-    time_t t;
-    struct tm *tmp;
-
-    // TODO TIME
-    t = time(NULL);
-    tmp = localtime(&t);
-    if (tmp == NULL)
-    {
-        perror("localtime");
-        exit(EXIT_FAILURE);
-    }
-    char *ISO = "%V";
-    if (strftime(outstr, sizeof(outstr), ISO, tmp) == 0)
-    {
-        fprintf(stderr, "strftime returned 0\n");
-        exit(EXIT_FAILURE);
-    }
-
     while (!quit)
     {
+        // TIME
+        char time_buff[70];
+        time_t t;
+        struct tm *tmp;
+        time(&t);
+        tmp = gmtime(&t);
+        strftime(time_buff, sizeof(time_buff), "%Y-%m-%d%t%T%z", tmp);
+        printf("Formatted date & time : %s\n", time_buff);
+
         errno = 0;
         socklen_t peer_addr_size = sizeof(peer_addr);
         cfd = accept(serverfd, (struct sockaddr *)&peer_addr, &peer_addr_size);
@@ -318,22 +330,68 @@ int main(int argc, char **argv)
             continue;
         }
 
-        if (parseRequest(readbuf, &arg.DOC_ROOT) == -1)
+        char headerbuf[1028] = "";
+        while (1)
+        {
+            if (fgets(headerbuf, sizeof headerbuf, connection_sockfile) == NULL)
+            {
+                break;
+            }
+            else if (strcmp(headerbuf, "\r\n") == 0)
+            {
+                break;
+            }
+        }
+        char fullPath[PATH_MAX];
+        char *path = NULL;
+
+        int cchek = 0;
+        if ((cchek = parseRequest(readbuf, &path)) == -1)
         {
             fclose(connection_sockfile);
             fprintf(stderr, "parseRequest failed\n");
             exit(EXIT_FAILURE);
         }
-
-        char printBuf[1028] = "";
-        if (fputs(printBuf, connection_sockfile) == EOF)
+        if (cchek != 200)
         {
+            fprintf(stderr, "Bad request: %d\n", cchek);
             fclose(connection_sockfile);
-            fprintf(stderr, "Could not write data to connection_sockfile\n");
-            exit(EXIT_FAILURE);
+            continue;
+        }
+        if (path[strlen(path) - 1] == '/')
+        {
+            snprintf(fullPath, sizeof(fullPath), "%s%s%s", arg.DOC_ROOT, path, server_data.index_html);
+        }
+        else
+        {
+            snprintf(fullPath, sizeof(fullPath), "%s%s", arg.DOC_ROOT, path);
         }
 
-        fclose(connection_sockfile);
+        errno = 0;
+        FILE *f = fopen(fullPath, "r");
+        if (f == NULL)
+        {
+            fclose(connection_sockfile);
+            fprintf(stderr, "Couldnt open file %s\n%s\n", fullPath, strerror(errno));
+            continue;
+        }
+
+        fprintf(stderr, "Path: %s\n", path);
+
+        fprintf(connection_sockfile, "HTTP/1.1 200 OK\r\n\r\n");
+
+        char printBuf[1028] = "";
+        size_t n = 0;
+        while ((n = fread(printBuf, 1, sizeof(printBuf), f)) != 0)
+        {
+            if (fwrite(printBuf, 1, n, connection_sockfile) != n)
+            {
+                fclose(connection_sockfile);
+                fprintf(stderr, "Could not write data to connection_sockfile\n");
+                break;
+            }
+        }
+        fclose(f);
     }
 
     /* Code to deal with incoming connection(serverfd) END */
